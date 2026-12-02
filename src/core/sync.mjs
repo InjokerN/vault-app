@@ -14,26 +14,40 @@ const ASSERT_REMOTE = (r) => {
   }
 };
 const E_NOT_FOUND = 'E_NOT_FOUND';
+const E_CONFLICT = 'E_CONFLICT';
+const MAX_PUSH_RETRIES = 3; // FR-Y12 ④
 
 const enc = new TextEncoder();
 const dec = new TextDecoder();
 export const DEFAULT_SNAPSHOT_PATH = 'vault/snapshot.vaultenc';
 
-// 推送整库快照。返回 { path, sha, bytes, alreadyClean }。
-// 乐观锁：先读远端 sha（不存在则 null），writeFile 带上；409 → 交给上层重试（FR-Y2 阶段一用简单重试）。
+// 推送整库快照。返回 { path, sha, bytes, attempts }。
+// 乐观锁：先读远端 sha（不存在则 null），writeFile 带上。
+// FR-Y12 ④：409 冲突 → 重取 sha 并重新导出快照，最多 3 次；仍失败显式抛 E_CONFLICT。
 export async function pushSnapshot(store, session, remote, path = DEFAULT_SNAPSHOT_PATH) {
   ASSERT_REMOTE(remote);
-  const file = await exportBackup(store, session);
-  const bytes = enc.encode(JSON.stringify(file));
-  let sha = null;
-  try {
-    const prev = await remote.readFile(path);
-    sha = prev.sha || null;
-  } catch (e) {
-    if (e.message !== E_NOT_FOUND) throw e; // 非「不存在」的错误要吵，不能当成首次推送
+  let lastErr = null;
+  for (let attempt = 1; attempt <= MAX_PUSH_RETRIES; attempt++) {
+    const file = await exportBackup(store, session);
+    const bytes = enc.encode(JSON.stringify(file));
+    let sha = null;
+    try {
+      const prev = await remote.readFile(path);
+      sha = prev.sha || null;
+    } catch (e) {
+      if (e.message !== E_NOT_FOUND) throw e; // 非「不存在」的错误要吵，不能当成首次推送
+    }
+    try {
+      const res = await remote.writeFile(path, bytes, sha);
+      return { path, sha: res.sha, bytes: bytes.length, attempts: attempt };
+    } catch (e) {
+      lastErr = e;
+      // 只有乐观锁冲突才重试；认证/网络/配额错误重试无意义，直接抛。
+      if (e.message !== E_CONFLICT) throw e;
+      if (attempt === MAX_PUSH_RETRIES) break;
+    }
   }
-  const res = await remote.writeFile(path, bytes, sha);
-  return { path, sha: res.sha, bytes: bytes.length };
+  throw lastErr || new Error(E_CONFLICT);
 }
 
 // 拉取远端快照为对象（未落盘）。供 UI 先预览/确认，再调 restoreSnapshot。
