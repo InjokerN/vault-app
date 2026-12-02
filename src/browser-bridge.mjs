@@ -8,10 +8,12 @@ import { BrowserStore } from './core/browser-store.mjs';
 import { saveSecretKey, loadSecretKey, clearSecretKey, clearAllSecretKeys } from './core/secret-key-store.mjs';
 import { vaultFingerprint, kdfSummary, matchRecoveryCode } from './core/vault-info.mjs';
 import { exportBackup, importBackup, rotateRecoveryCode } from './core/backup.mjs';
+import { base32ToSecretKey } from './core/keys.mjs';
 import { destroyLocalVault, verifyMasterPassword } from './core/destroy.mjs';
 import { GitHubRemoteStore } from './remote/github-store.mjs';
 import { PatStore } from './remote/pat-store.mjs';
 import { pushSnapshot, fetchSnapshot, createDebouncer, DEFAULT_SNAPSHOT_PATH } from './core/sync.mjs';
+import { generateAccessCode, parseAccessCode } from './core/device-access.mjs';
 
 // FR-SET4：把真实浏览器 IO 注入 core 的纯逻辑。删除本应用全部 vault.* 键——
 // 包括 meta / shard / deviceId / sort / order / registry（② §3「销毁本地金库」）。
@@ -73,4 +75,6 @@ window.VaultCore = {
   destroyVault, verifyMasterPassword,
   // M3-A 远端备份兜底
   syncPush, syncFetch, syncTest, patStore, createDebouncer,
+  // FR-K7 设备接入码
+  generateAccessCode, parseAccessCode, base32ToSecretKey,
 };
