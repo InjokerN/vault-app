@@ -35,6 +35,17 @@ await expectCode(
 const afterConflict = await store.readFile('vault/snapshot.vaultenc');
 check('冲突后远端内容未被改写', new TextDecoder().decode(afterConflict.content) === new TextDecoder().decode(bytes));
 
+// ── checkAccess：空仓（无目录/无分支）也应通过 ──
+const info = await store.checkAccess();
+check('空仓 checkAccess 通过', info.fullName === 'u/data' && info.private === true && info.size === 0);
+check('checkAccess 返回默认分支', info.defaultBranch === 'main');
+
+// 私有仓无权访问时 GitHub 对 /repos/ 也返回 404 → 须映射成 E_AUTH（不是 E_NOT_FOUND）
+const noAccess = new GitHubRemoteStore({ owner: 'u', repo: 'secret', token: 'bad', fetchImpl: async (url) => ({
+  ok: false, status: 404, json: async () => ({}),
+}) });
+await expectCode('无权访问仓库 → E_AUTH', () => noAccess.checkAccess(), REMOTE_ERRORS.AUTH);
+
 // ── 错误码映射 ──
 for (const [status, want] of [[401, REMOTE_ERRORS.AUTH], [403, REMOTE_ERRORS.AUTH], [404, REMOTE_ERRORS.NOT_FOUND], [409, REMOTE_ERRORS.CONFLICT], [413, REMOTE_ERRORS.QUOTA], [500, REMOTE_ERRORS.NETWORK]]) {
   const bad = new GitHubRemoteStore({ owner: 'u', repo: 'd', token: 't', fetchImpl: makeFakeFetch(new Map(), { failStatus: status }) });
