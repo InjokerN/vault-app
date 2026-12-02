@@ -2240,10 +2240,11 @@ $('#access-apply')?.addEventListener('click', async () => {
     $('#access-code').value = '';
     $('#access-recovery').value = '';
     hint.textContent = '配置已填入 · 数据仓与 PAT 已就绪，正在读取远端快照…';
-    // 直接进入远端恢复流程：复用 restoremote 的读取 + importmodal
+    // 直接进入远端恢复流程：复用 syncFetch + importmodal
     const snap = await VaultCore.syncFetch({ repo: parsed.repo, branch: parsed.branch, token: parsed.pat });
     if (!snap) throw new Error('E_NO_SNAPSHOT');
-    openImportWith(snap, '远端快照 · 接入码配置');
+    // FR-K7：复用解析时得到的 Secret Key，用户接下来只需输主密码。
+    openImportWith(snap, '远端快照 · 接入码配置', sk);
   } catch (e) {
     const code2 = (e && e.message) || '未知错误';
     hint.textContent = code2 === 'E_ACCESS_CODE' ? '接入码无效：恢复码不对、码被篡改或已轮换恢复码'
@@ -2442,7 +2443,9 @@ $('#backup-export')?.addEventListener('click', async () => {
 });
 
 // FR-SET3：选文件 → 弹层收主密码 + 恢复码 → 整库覆盖
+// FR-K7：接入码路径已解出 Secret Key，暂存内存复用（不进 DOM / 不进 storage）
 let PENDING_BACKUP = null;
+let PENDING_SECRET_KEY = null;
 $('#backup-import')?.addEventListener('click', () => $('#backup-file')?.click());
 $('#backup-file')?.addEventListener('change', async ev => {
   const f = ev.target.files && ev.target.files[0];
@@ -2450,10 +2453,13 @@ $('#backup-file')?.addEventListener('change', async ev => {
   if (!f) return;
   try {
     PENDING_BACKUP = JSON.parse(await f.text());
+    PENDING_SECRET_KEY = null;             // 文件恢复路径必须重新输恢复码
     $('#import-file-name').textContent = f.name + ' · ' + (f.size / 1024).toFixed(1) + ' KB';
     $('#import-pass').value = '';
     $('#import-recovery').value = '';
     $('#import-hint').textContent = '';
+    const row = $('#import-recovery-row'); if (row) row.style.display = '';
+    const reuse = $('#import-reuse-hint'); if (reuse) reuse.style.display = 'none';
     $('#importmodal-scrim').classList.add('on');
     $('#importmodal').classList.add('on');
     setTimeout(() => $('#import-pass').focus(), 50);
@@ -2465,8 +2471,11 @@ $('#backup-file')?.addEventListener('change', async ev => {
 
 function closeImportModal(){
   PENDING_BACKUP = null;
+  PENDING_SECRET_KEY = null;              // FR-K7：内存 Secret Key 用完即清
   $('#import-pass').value = '';
   $('#import-recovery').value = '';
+  const row = $('#import-recovery-row'); if (row) row.style.display = '';
+  const reuse = $('#import-reuse-hint'); if (reuse) reuse.style.display = 'none';
   $('#importmodal-scrim').classList.remove('on');
   $('#importmodal').classList.remove('on');
 }
@@ -2478,13 +2487,18 @@ $('#importmodal-ok')?.addEventListener('click', async () => {
   const pw = $('#import-pass').value;
   const rc = ($('#import-recovery').value || '').trim();
   if (!PENDING_BACKUP){ hint.textContent = '请先选择备份文件'; return; }
-  if (!pw || !rc){ hint.textContent = '请输入主密码与 26 位恢复码'; return; }
+  // FR-K7：接入码路径已提供 Secret Key，只需主密码。
+  if (!pw || (!PENDING_SECRET_KEY && !rc)){
+    hint.textContent = PENDING_SECRET_KEY ? '请输入主密码' : '请输入主密码与 26 位恢复码';
+    return;
+  }
   const btn = $('#importmodal-ok');
   const orig = btn.textContent;
   btn.disabled = true; btn.textContent = '恢复中…';
   try {
     const r = await VaultCore.importBackup(STORE, PENDING_BACKUP, {
-      masterPassword: pw, recoveryCode: rc,
+      masterPassword: pw,
+      ...(PENDING_SECRET_KEY ? { secretKey: PENDING_SECRET_KEY } : { recoveryCode: rc }),
     });
     // 跨设备恢复后，把本机 deviceId 对齐到备份来源（备份 head 已固化来源 deviceId）。
     // 否则 getDeviceId() 仍是本机随机 ID，会与新金库 meta.deviceId 错位，后续解锁/新增可能读到错误分片。
@@ -2796,10 +2810,13 @@ $('#sync-pull')?.addEventListener('click', () => {
         const snap = await VaultCore.syncFetch(syncConfig());
         if (!snap) throw new Error('E_NO_FETCH');
         PENDING_BACKUP = snap;
+        PENDING_SECRET_KEY = null;         // 普通远端恢复路径必须重新输恢复码
         $('#import-file-name').textContent = '远端快照 · vault/snapshot.vaultenc';
         $('#import-pass').value = '';
         $('#import-recovery').value = '';
         $('#import-hint').textContent = '';
+        const row = $('#import-recovery-row'); if (row) row.style.display = '';
+        const reuse = $('#import-reuse-hint'); if (reuse) reuse.style.display = 'none';
         $('#importmodal-scrim').classList.add('on');
         $('#importmodal').classList.add('on');
         setTimeout(() => $('#import-pass')?.focus(), 50);
@@ -2861,12 +2878,16 @@ $('#sync-remember')?.addEventListener('change', () => {
 /* ── FR-SET2b：无金库态直接恢复（免走创建流程）──
    复用既有 importmodal（主密码 + 恢复码 + 整库覆盖确认），恢复成功后由
    importmodal-ok 统一 showUnlockForm()。两条来源：本地备份文件 / GitHub 远端。 */
-function openImportWith(snapshot, label){
+// FR-K7：secretKey 可选。传入时 UI 隐藏恢复码输入框（接入码已提供），只收主密码。
+function openImportWith(snapshot, label, secretKey){
   PENDING_BACKUP = snapshot;
+  PENDING_SECRET_KEY = secretKey instanceof Uint8Array ? secretKey : null;
   $('#import-file-name').textContent = label;
   $('#import-pass').value = '';
   $('#import-recovery').value = '';
   $('#import-hint').textContent = '';
+  const row = $('#import-recovery-row'); if (row) row.style.display = PENDING_SECRET_KEY ? 'none' : '';
+  const reuse = $('#import-reuse-hint'); if (reuse) reuse.style.display = PENDING_SECRET_KEY ? '' : 'none';
   $('#importmodal-scrim').classList.add('on');
   $('#importmodal').classList.add('on');
   setTimeout(() => $('#import-pass')?.focus(), 50);
