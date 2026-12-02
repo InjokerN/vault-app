@@ -63,7 +63,8 @@ export function generateAccessCode(secretKey, vaultId, config) {
   const key = deriveAccessKey(secretKey);
   const repo = String((config && config.repo) || '').trim();
   const branch = String((config && config.branch) || '').trim() || 'main';
-  const pat = String((config && config.pat) || '').trim();
+  // 兼容调用方字段名：pat（规格）或 token（syncConfig 的字段名）。
+  const pat = String((config && (config.pat || config.token)) || '').trim();
   if (repo.split('/').length !== 2 || !pat) fail();
   const payload = {
     v: 1, repo, branch, pat,
