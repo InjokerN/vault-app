@@ -368,6 +368,13 @@ async function unlock(){
     renderAll();
     await refreshVaultUI();
     toast('已解锁 · ' + ENTRIES.length + ' 条');
+    // FR-Y12 ③：解锁成功后若有未推送改动且配置齐全，立即补推一次（不等 5s）。
+    // 失败不阻塞解锁——doSyncPush 内部已置 error + 保留 pending，下次解锁再试。
+    if (hasPendingSync()){
+      const c = syncConfig();
+      if (c.repo && c.token) { void doSyncPush(); }
+      else setSyncState('idle');
+    }
   } catch (e) {
     // 开发原型：把真实错误码打到 console，便于定位（E_UNLOCK=密码/恢复码错，E_INTEGRITY_FAIL=哈希链损坏）
     const code = (e && e.message) || 'E_UNKNOWN';
@@ -2420,6 +2427,9 @@ $('#importmodal-ok')?.addEventListener('click', async () => {
     // 条目数用去重后的当前条目数，不用 r.count（那是日志版本数，含旧版本/tombstone）
     let shown = r.count;
     try { shown = (await VaultCore.loadEntries(STORE, { dek: r.dek })).length; } catch {}
+    // 恢复成功 → 清 pending：恢复的数据来自备份 / 远端，不存在「未推送改动」。
+    // 不清会导致下次解锁把恢复的旧数据补推上去，覆盖远端较新的快照。
+    setPendingSync(false);
     // 远端恢复成功 → 同步状态置 clean 并记时间（本地文件恢复同样适用，无副作用）
     try { markSyncedNow(); setSyncState('clean'); } catch {}
     toast('恢复完成 · ' + shown + ' 条，请用主密码解锁');
@@ -2573,6 +2583,14 @@ function syncConfig(){
     token: ($('#sync-token')?.value || '').trim(),
   };
 }
+// FR-Y12 ①：repo/branch 输入即持久化（非敏感），刷新后由 initSync 回填。
+function persistSyncConfig(){
+  const c = syncConfig();
+  if (!c.repo || c.repo.split('/').length !== 2) return;
+  try { VaultCore.patStore?.saveConfig({ repo: c.repo, branch: c.branch }); } catch {}
+}
+$('#sync-repo')?.addEventListener('input', persistSyncConfig);
+$('#sync-branch')?.addEventListener('input', persistSyncConfig);
 function setSyncState(state, detail){
   SYNC_STATE = state;
   const dot = $('#sync-dot');
@@ -2627,19 +2645,29 @@ $('#sync-test')?.addEventListener('click', async () => {
   } finally { btn.disabled = false; btn.textContent = orig; }
 });
 
+const PENDING_KEY = 'vault.sync.pending'; // FR-Y12 ②
+function hasPendingSync(){ try { return localStorage.getItem(PENDING_KEY) === '1'; } catch { return false; } }
+function setPendingSync(on){ try { on ? localStorage.setItem(PENDING_KEY, '1') : localStorage.removeItem(PENDING_KEY); } catch {} }
+
 async function doSyncPush(){
-  if (!VAULT || !STORE) return;
+  if (!VAULT || !STORE) return null;
+  const c = syncConfig();
+  if (!c.repo || !c.token){ setSyncState('idle'); return null; } // FR-Y12 ⑤：不静默跳过，状态置未配置
   try {
     setSyncState('pending');
-    const r = await VaultCore.syncPush(STORE, VAULT, syncConfig());
+    const r = await VaultCore.syncPush(STORE, VAULT, c);
+    setPendingSync(false);                       // FR-Y12 ②：成功才清 pending
     markSyncedNow();
     setSyncState('clean');
     return r;
   } catch (e) {
     setSyncState('error');
+    setPendingSync(true);                        // 失败保留 pending，下次解锁补推
     const code = (e && e.message) || '未知错误';
     if (code === 'E_AUTH') toast('PAT 无效或权限不足，本机数据未改动');
     else if (code === 'E_NETWORK') toast('网络不可用，待推送数据已保留在本机');
+    else if (code === 'E_CONFLICT') toast('远端同时被改动，重试 3 次仍冲突；本机数据未改动，下次解锁将自动补推');
+    else if (code.startsWith('E_RESTORE_WRITE')) toast('推送失败（' + code + '），本机数据已回滚');
     else toast('推送失败（' + code + '），本机数据未改动');
     return null;
   }
@@ -2660,14 +2688,19 @@ $('#sync-push')?.addEventListener('click', async () => {
 function ensureAutoPush(){
   if (SYNC_DEBOUNCER) return;
   SYNC_DEBOUNCER = VaultCore.createDebouncer(async () => {
+    if (!VAULT) return;                          // 会话已锁定，无 DEK 可导出
     const c = syncConfig();
-    if (!VAULT || !c.repo || !c.token) return;   // 未配置则静默跳过，不报错
+    if (!c.repo || !c.token){ setSyncState('idle'); return; } // FR-Y12 ⑤
     await doSyncPush();
   }, 5000);
 }
-// 所有写操作成功后调用：未配置同步时 trigger 也是空转（debouncer 内判断），无副作用。
+// FR-Y12 ②：所有写操作成功后置 pending，防止关页 / 崩溃 / 锁定期间改动丢失。
 function scheduleSync(){
+  setPendingSync(true);
+  setSyncState(hasPendingSync() ? 'pending' : SYNC_STATE);
   ensureAutoPush();
+  const c = syncConfig();
+  if (!c.repo || !c.token){ setSyncState('idle'); return; } // 未配置：状态诚实显示，不注册空转
   SYNC_DEBOUNCER?.trigger();
 }
 
@@ -2734,8 +2767,15 @@ $('#sync-remember')?.addEventListener('change', () => {
       $('#sync-token').value = remembered;
       if (store.hasRemembered() && $('#sync-remember')) $('#sync-remember').checked = true;
     }
+    // FR-Y12 ①：回填非敏感配置（repo / branch），刷新后自动推不再因 repo 空而静默跳过。
+    const cfg = store ? store.loadConfig() : null;
+    if (cfg){
+      if ($('#sync-repo') && !$('#sync-repo').value) $('#sync-repo').value = cfg.repo;
+      if ($('#sync-branch')) $('#sync-branch').value = cfg.branch;
+    }
     ensureAutoPush();
-    setSyncState('idle');
+    // FR-Y12 ②：有 pending 显示待推送，未配置显示未配置，都不假装已同步。
+    setSyncState(hasPendingSync() ? 'pending' : 'idle');
   } catch (e) {
     console.error('[VAULT] 同步初始化失败（不影响解锁/恢复入口）:', e && e.message);
   }
