@@ -86,6 +86,10 @@ check('两次都能解析', parseAccessCode(code2, sk, VAULT).pat === config.pat
 assert.throws(() => generateAccessCode(sk, VAULT, { repo: 'bad', pat: 'x' }), e => e.message === 'E_ACCESS_CODE');
 check('非法 repo 拒绝生成', true);
 
+// 调用方用 token 字段名（syncConfig 的字段）也能生成
+const aliasCode = generateAccessCode(sk, VAULT, { repo: 'u/r', branch: 'main', token: 'ghp_alias' });
+check('token 字段别名可用', parseAccessCode(aliasCode, sk).pat === 'ghp_alias');
+
 // FR-K7 复用：接入码解出的 secretKey 直接用于 importBackup，无需重输恢复码
 {
   const { setupVault, addRecord } = await import('./session.mjs');
