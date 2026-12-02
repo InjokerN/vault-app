@@ -64,7 +64,22 @@
       </div>
     </form>
 
+    <div class="lock-form" id="setup-choice" style="display:none">
+      <h2 class="lock-title" style="font-size:22px">你的保险库</h2>
+      <p class="lock-sub">本机还没有金库。你想怎么做？</p>
+      <button type="button" class="choice-card" id="choice-create">
+        <span class="choice-title">创建新的保险库</span>
+        <span class="choice-desc">从空白开始，设置主密码并生成 26 位恢复码</span>
+      </button>
+      <button type="button" class="choice-card" id="choice-restore">
+        <span class="choice-title">恢复已有的保险库</span>
+        <span class="choice-desc">用原来的主密码与 26 位恢复码，从备份文件远端取回数据</span>
+      </button>
+      <div class="hint" id="setup-choice-hint">如果这台设备曾清除过浏览器数据，请选恢复。创建会生成全新的恢复码，旧备份将解不开。</div>
+    </div>
+
     <form class="lock-form" id="setup-form" style="display:none">
+      <button type="button" class="choice-back" id="setup-back">← 返回选择</button>
       <h2 class="lock-title" style="font-size:22px">创建保险库</h2>
       <p class="lock-sub">设置主密码，系统生成 26 位恢复码（手抄保存，无法找回）</p>
       <label class="field-label" for="setup-pass">主密码（≥16 字符）</label>
@@ -73,14 +88,22 @@
       <input id="setup-pass2" class="master-input" type="password" autocomplete="new-password" spellcheck="false" placeholder="再次输入">
       <div class="hint" id="setup-hint"></div>
       <button class="btn primary block" type="submit">创建保险库</button>
-      <div class="lock-restore" id="lock-restore">
-        <div class="ra-note">已有金库？不用重新创建</div>
-        <button type="button" class="btn ghost block" id="setup-restore-file">从备份文件恢复</button>
-        <button type="button" class="btn ghost block" id="setup-restore-remote">从 GitHub 远端恢复</button>
-        <div class="hint">恢复会还原原金库，需用原来的主密码与 26 位恢复码</div>
-      </div>
-      <input type="file" id="setup-backup-file" accept=".vaultenc,application/json" style="display:none">
     </form>
+
+    <div class="lock-form" id="restore-choice" style="display:none">
+      <button type="button" class="choice-back" id="restore-back">← 返回选择</button>
+      <h2 class="lock-title" style="font-size:22px">恢复保险库</h2>
+      <p class="lock-sub">需要原来的主密码与 26 位恢复码。新设的凭据无法解开旧备份。</p>
+      <button type="button" class="choice-card" id="setup-restore-file">
+        <span class="choice-title">从备份文件恢复</span>
+        <span class="choice-desc">选择已下载的 .vaultenc 文件</span>
+      </button>
+      <button type="button" class="choice-card" id="setup-restore-remote">
+        <span class="choice-title">从 GitHub 远端恢复</span>
+        <span class="choice-desc">从私有数据仓拉取密文快照</span>
+      </button>
+      <input type="file" id="setup-backup-file" accept=".vaultenc,application/json" style="display:none">
+    </div>
 
     <div id="setup-recovery-block" style="display:none; text-align:center">
       <h2 class="lock-title" style="font-size:22px">抄下你的恢复码</h2>
