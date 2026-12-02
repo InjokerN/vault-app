@@ -2198,7 +2198,10 @@ $('#access-gen')?.addEventListener('click', async () => {
   const sk = VAULT.secretKey;
   if (!sk){ toast('当前会话缺少 Secret Key，请锁定后重新解锁'); return; }
   try {
-    const code = VaultCore.generateAccessCode(sk, VAULT.vaultId, c);
+    // 修正字段名：syncConfig 返回 token，核心模块期望 pat。
+    const code = VaultCore.generateAccessCode(sk, VAULT.vaultId, {
+      repo: c.repo, branch: c.branch, pat: c.token,
+    });
     $('#access-gen-text').value = code;
     $('#access-gen-result').style.display = '';
     $('#access-gen-warn').textContent = '接入码已生成。请复制后发给目标设备，勿与恢复码同渠道发送；轮换恢复码后此码作废。';
