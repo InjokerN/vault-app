@@ -601,8 +601,11 @@
     <div class="hint" style="color:var(--danger)">恢复会<b>整库覆盖</b>本机当前金库，现有条目将被替换，且不可撤销。</div>
     <label class="field-label" for="import-pass" style="margin-top:14px">主密码</label>
     <input id="import-pass" class="master-input" type="password" autocomplete="off" spellcheck="false" placeholder="备份所属金库的主密码">
-    <label class="field-label" for="import-recovery" style="margin-top:12px">26 位恢复码</label>
-    <input id="import-recovery" class="master-input mono" type="text" autocomplete="off" spellcheck="false" placeholder="N6QYGZWK...">
+    <div id="import-recovery-row">
+      <label class="field-label" for="import-recovery" style="margin-top:12px">26 位恢复码</label>
+      <input id="import-recovery" class="master-input mono" type="text" autocomplete="off" spellcheck="false" placeholder="N6QYGZWK...">
+    </div>
+    <div class="hint" id="import-reuse-hint" style="display:none;margin-top:12px">恢复码已由设备接入码提供，此步只需主密码。</div>
     <div class="hint" id="import-hint"></div>
   </div>
   <div class="modal-foot">
