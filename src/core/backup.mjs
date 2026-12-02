@@ -180,11 +180,13 @@ function stripTombstones(records, dek, aad, chainCtx) {
 }
 
 // 导入：整库覆盖（M1 范围）。任一环节失败都必须抛错且不写 store。
-export async function importBackup(store, file, { masterPassword, recoveryCode } = {}) {
+// FR-K7：额外接受 secretKey（16B）以复用接入码解析时解出的 Secret Key。
+// 传入时忽略 recoveryCode，避免让用户为解快照再输一次同一恢复码；不传时行为完全不变。
+export async function importBackup(store, file, { masterPassword, recoveryCode, secretKey } = {}) {
   assertShape(file);
   if (digestOf(file) !== file.digest) throw new Error('E_BACKUP_CORRUPT');
-  if (!masterPassword || !recoveryCode) {
-    throw new TypeError('importBackup 需要 masterPassword 与 recoveryCode');
+  if (!masterPassword || (!recoveryCode && !(secretKey instanceof Uint8Array))) {
+    throw new TypeError('importBackup 需要 masterPassword 与 recoveryCode 或 secretKey');
   }
   const h = file.head;
   const salt = b64dec(h.salt);
@@ -192,7 +194,7 @@ export async function importBackup(store, file, { masterPassword, recoveryCode }
     nonce: b64dec(h.wrapped_dek.nonce),
     ct: b64dec(h.wrapped_dek.ct),
   };
-  const sk = base32ToSecretKey(String(recoveryCode).trim());
+  const sk = secretKey instanceof Uint8Array ? secretKey : base32ToSecretKey(String(recoveryCode).trim());
   if (sk.length !== 16) throw new Error('E_UNLOCK');
   const raw = deriveRawKey(masterPassword, salt);
   const kek = deriveKEK(raw, sk);
@@ -235,12 +237,32 @@ export async function importBackup(store, file, { masterPassword, recoveryCode }
     count: outRecords.length,
     head_hash: clean.head_hash,
   };
-  // 全部校验 + 净化通过后才落盘
-  await store.saveMeta(meta);
-  await store.saveShard(h.deviceId, outRecords);
-  // 自检：净化后的链必须通过 verifyChain，否则是重建逻辑 bug，绝不交付。
+  // FR-SET6：净化后的链必须先自检通过，才允许写盘。自检放在写盘之后会导致
+  // 「抛错但新数据已落盘」，与「任一失败本机数据不动」的承诺冲突。
   const recheck = verifyChain(outRecords, chainCtx);
   if (!recheck.ok) throw new Error('E_INTEGRITY_FAIL');
+
+  // FR-SET6：写盘顺序「先 shard 后 meta」。meta 是启动判定开关，最后写它，
+  // 这样 shard 失败时用户看到的仍是旧金库，不会出现「新 meta + 旧 shard」的半写库。
+  // 写前备份现场：目标 deviceId 的分片，以及旧 meta（用于失败回滚）。
+  const prevMeta = await store.loadMeta();
+  const prevShard = await store.loadShard(h.deviceId);
+  let shardWritten = false;
+  try {
+    await store.saveShard(h.deviceId, outRecords);
+    shardWritten = true;
+    await store.saveMeta(meta);
+  } catch (e) {
+    // 尽力回滚：localStorage.setItem 是单键原子（失败时旧值不变），
+    // 故只需在分片已写入、meta 写入失败时把分片写回；meta 若写失败则本来就没变。
+    if (shardWritten) {
+      try { await store.saveShard(h.deviceId, prevShard); } catch {}
+    }
+    if (prevMeta) {
+      try { await store.saveMeta(prevMeta); } catch {}
+    }
+    throw new Error('E_RESTORE_WRITE: ' + ((e && e.message) || 'unknown'));
+  }
   // count = 净化后落盘的记录数；UI 显示「恢复 N 条」以 loadEntries() 去重结果为准。
   return { meta, count: outRecords.length, dek, secretKey: sk };
 }
