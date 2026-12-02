@@ -5,6 +5,8 @@
 // 注入 storage（globalThis.sessionStorage / localStorage / 假实现），node 侧可测。
 const MEM_KEY = 'vault.pat.memory';
 const LS_KEY = 'vault.pat.remembered';
+// FR-Y12 ①：数据仓 / 分支是非敏感配置，与 PAT 分开存，刷新后自动回填。
+const CFG_KEY = 'vault.sync.config';
 
 export class PatStore {
   constructor({ sessionStorage, localStorage } = {}) {
@@ -43,5 +45,33 @@ export class PatStore {
 
   hasRemembered() {
     try { return !!(this.local && this.local.getItem(LS_KEY)); } catch { return false; }
+  }
+
+  // FR-Y12 ①：持久化非敏感配置（repo / branch），不含 PAT。
+  saveConfig({ repo, branch }) {
+    const clean = {
+      repo: typeof repo === 'string' ? repo.trim() : '',
+      branch: typeof branch === 'string' && branch.trim() ? branch.trim() : 'main',
+    };
+    if (!clean.repo || clean.repo.split('/').length !== 2) {
+      throw new TypeError('数据仓格式应为 owner/repo');
+    }
+    try { if (this.local) this.local.setItem(CFG_KEY, JSON.stringify(clean)); } catch {}
+    return clean;
+  }
+
+  loadConfig() {
+    try {
+      if (this.local) {
+        const s = this.local.getItem(CFG_KEY);
+        if (s) {
+          const c = JSON.parse(s);
+          if (c && typeof c.repo === 'string' && c.repo.split('/').length === 2) {
+            return { repo: c.repo, branch: typeof c.branch === 'string' && c.branch ? c.branch : 'main' };
+          }
+        }
+      }
+    } catch {}
+    return null;
   }
 }
