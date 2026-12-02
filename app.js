@@ -2133,23 +2133,48 @@ async function initApp(){
 }
 
 /* ── 表单互斥：解锁 / 创建同一时刻只显一个（③ §3.3，2026-11-16 修）── */
+// 无金库态四态互斥：choice（二选一） / create（创建表单） / restore（恢复来源） / recovery（抄恢复码）
+// 解锁态是第五态，由 showUnlockForm 切换。规则 5：界面状态必须对应真实数据状态。
+function hideAllSetupPanels(){
+  for (const id of ['#unlock-form','#setup-choice','#setup-form','#restore-choice','#setup-recovery-block']){
+    const el = $(id); if (el) el.style.display = 'none';
+  }
+}
 function showUnlockForm(){
   SETUP_MODE = false;
+  hideAllSetupPanels();
   $('#unlock-form').style.display = '';
-  $('#setup-form').style.display = 'none';
-  $('#setup-recovery-block').style.display = 'none';
   setView('unlock');
   setTimeout(() => $('#master')?.focus(), 60);
 }
 
-/* ── 首次创建金库（M1 设置流）── */
+/* ── FR-S7 首次进入：创建 / 恢复二选一 ── */
 function showSetup(){
   SETUP_MODE = true;
-  $('#unlock-form').style.display = 'none';
+  hideAllSetupPanels();
+  $('#setup-choice').style.display = '';
+  setView('unlock');
+  setTimeout(() => $('#choice-create')?.focus(), 60);
+}
+function showSetupCreate(){
+  SETUP_MODE = true;
+  hideAllSetupPanels();
   $('#setup-form').style.display = '';
   setView('unlock');
-  setTimeout(() => $('#setup-pass').focus(), 60);
+  setTimeout(() => $('#setup-pass')?.focus(), 60);
 }
+function showRestoreChoice(){
+  SETUP_MODE = true;
+  hideAllSetupPanels();
+  $('#restore-choice').style.display = '';
+  setView('unlock');
+  setTimeout(() => $('#setup-restore-file')?.focus(), 60);
+}
+
+$('#choice-create')?.addEventListener('click', showSetupCreate);
+$('#choice-restore')?.addEventListener('click', showRestoreChoice);
+$('#setup-back')?.addEventListener('click', showSetup);
+$('#restore-back')?.addEventListener('click', showSetup);
 
 async function doSetup(){
   const pw = $('#setup-pass').value;
@@ -2168,7 +2193,7 @@ async function doSetup(){
   }
   ENTRIES = [];
   await importSample();
-  $('#setup-form').style.display = 'none';
+  hideAllSetupPanels();
   $('#setup-recovery-block').style.display = '';
   $('#setup-recovery').textContent = r.recoveryCode;
   // 创建表单里的主密码明文同样不留（FR-U5）
@@ -2516,7 +2541,7 @@ $('#destroymodal-ok')?.addEventListener('click', async () => {
     PENDING_VIEW = null;
     state.cat = 'all'; state.tag = null; state.q = '';
     closeDestroyModal();
-    showSetup();                         // 销毁后 meta 空 → 显式切到「创建金库」表单（表单互斥）
+    showSetup();                         // 销毁后 meta 空 → 显式切到「创建 / 恢复」二选一首屏（FR-S7）
     await refreshLockUI();
     if (r.ok) {
       toast('本机金库已销毁 · 可用备份或恢复码重新建立');
