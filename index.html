@@ -100,9 +100,25 @@
       </button>
       <button type="button" class="choice-card" id="setup-restore-remote">
         <span class="choice-title">从 GitHub 远端恢复</span>
-        <span class="choice-desc">从私有数据仓拉取密文快照</span>
+        <span class="choice-desc">从私有数据仓拉取密文快照，需本机有 PAT</span>
+      </button>
+      <button type="button" class="choice-card" id="setup-restore-access">
+        <span class="choice-title">从设备接入码恢复</span>
+        <span class="choice-desc">用另一台设备生成的接入码，自动配好数据仓与 PAT</span>
       </button>
       <input type="file" id="setup-backup-file" accept=".vaultenc,application/json" style="display:none">
+    </div>
+
+    <div class="lock-form" id="access-choice" style="display:none">
+      <button type="button" class="choice-back" id="access-back">← 返回恢复方式</button>
+      <h2 class="lock-title" style="font-size:22px">从设备接入码恢复</h2>
+      <p class="lock-sub">粘贴电脑上生成的接入码，输入该金库的 26 位恢复码。接入码会自动配好数据仓与 PAT，再拉取远端数据。</p>
+      <label class="field-label" for="access-code">接入码</label>
+      <textarea id="access-code" class="master-input mono" rows="3" placeholder="VAULT-ACCESS-v1.…" spellcheck="false" style="height:auto;padding:10px 12px;letter-spacing:0;font-size:11px"></textarea>
+      <label class="field-label" for="access-recovery">26 位恢复码</label>
+      <input id="access-recovery" class="master-input mono" type="text" placeholder="N6QYGZWK…" autocomplete="off" spellcheck="false">
+      <div class="hint" id="access-hint">接入码含访问令牌，请与恢复码分开保存。恢复仍需原主密码。</div>
+      <button type="button" class="btn primary block" id="access-apply">解析并配置</button>
     </div>
 
     <div id="setup-recovery-block" style="display:none; text-align:center">
@@ -271,6 +287,19 @@
         </div>
         <div class="srow-note below"><span>上次同步 <span class="mono" id="sync-last">—</span></span><span><i class="dot ok" id="sync-dot"></i><span id="sync-status">未配置</span></span></div>
         <div class="hint" id="sync-hint" style="margin-top:8px">「从远端恢复」会整库覆盖本机现有数据，须二次确认。恢复需主密码与该金库的 26 位恢复码。</div>
+        <div class="sfield" style="margin-top:18px;padding-top:16px;border-top:1px solid var(--line)">
+          <label class="field-label">设备接入码（跨设备配置同步）</label>
+          <p class="hint">在另一台设备恢复时，用它自动填入数据仓与 PAT，免去重新生成令牌。接入码用恢复码加密，<b>必须与恢复码分开传</b>；轮换恢复码后旧码作废。</p>
+          <button class="btn ghost" id="access-gen" type="button">生成设备接入码</button>
+          <div id="access-gen-result" style="display:none;margin-top:10px">
+            <textarea id="access-gen-text" class="master-input mono" rows="3" readonly style="height:auto;padding:10px 12px;letter-spacing:0;font-size:11px"></textarea>
+            <div class="srow srow-btns" style="margin-top:8px">
+              <button class="btn ghost" id="access-copy" type="button">复制接入码</button>
+              <button class="btn ghost" id="access-gen-close" type="button">收起</button>
+            </div>
+            <div class="hint" id="access-gen-warn">复制后请立即发给目标设备，勿与恢复码放同一渠道。</div>
+          </div>
+        </div>
       </section>
 
       <section class="sgroup">
