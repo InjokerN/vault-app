@@ -2140,10 +2140,10 @@ async function initApp(){
 }
 
 /* ── 表单互斥：解锁 / 创建同一时刻只显一个（③ §3.3，2026-11-16 修）── */
-// 无金库态四态互斥：choice（二选一） / create（创建表单） / restore（恢复来源） / recovery（抄恢复码）
-// 解锁态是第五态，由 showUnlockForm 切换。规则 5：界面状态必须对应真实数据状态。
+// 无金库态五态互斥：choice（二选一） / create / restore / access（接入码） / recovery（抄恢复码）
+// 解锁态由 showUnlockForm 切换。规则 5：界面状态必须对应真实数据状态。
 function hideAllSetupPanels(){
-  for (const id of ['#unlock-form','#setup-choice','#setup-form','#restore-choice','#setup-recovery-block']){
+  for (const id of ['#unlock-form','#setup-choice','#setup-form','#restore-choice','#access-choice','#setup-recovery-block']){
     const el = $(id); if (el) el.style.display = 'none';
   }
 }
@@ -2178,10 +2178,87 @@ function showRestoreChoice(){
   setTimeout(() => $('#setup-restore-file')?.focus(), 60);
 }
 
+function showAccessChoice(){
+  SETUP_MODE = true;
+  hideAllSetupPanels();
+  $('#access-choice').style.display = '';
+  setView('unlock');
+  setTimeout(() => $('#access-code')?.focus(), 60);
+}
+
+/* ── FR-K7 设备接入码：生成（设置页，需已解锁） ── */
+function recoveryCodeToSecretKey(rc){
+  return VaultCore.base32ToSecretKey ? VaultCore.base32ToSecretKey(rc) : null;
+}
+$('#access-gen')?.addEventListener('click', async () => {
+  if (!VAULT){ toast('请先解锁金库再生成接入码'); return; }
+  const c = syncConfig();
+  if (!c.repo || !c.token){ toast('请先填好数据仓与 PAT'); return; }
+  // 解锁态内存会话必有 Secret Key（恢复码的二进制形式）。
+  const sk = VAULT.secretKey;
+  if (!sk){ toast('当前会话缺少 Secret Key，请锁定后重新解锁'); return; }
+  try {
+    const code = VaultCore.generateAccessCode(sk, VAULT.vaultId, c);
+    $('#access-gen-text').value = code;
+    $('#access-gen-result').style.display = '';
+    $('#access-gen-warn').textContent = '接入码已生成。请复制后发给目标设备，勿与恢复码同渠道发送；轮换恢复码后此码作废。';
+  } catch (e) {
+    toast('生成失败：' + ((e && e.message) || '未知错误'));
+  }
+});
+$('#access-copy')?.addEventListener('click', async () => {
+  const t = $('#access-gen-text');
+  if (!t || !t.value) return;
+  try {
+    await navigator.clipboard.writeText(t.value);
+    toast('已复制 · 请发给目标设备，勿与恢复码同渠道');
+  } catch { t.select(); toast('请手动复制选中的接入码'); }
+});
+$('#access-gen-close')?.addEventListener('click', () => {
+  $('#access-gen-result').style.display = 'none';
+  if ($('#access-gen-text')) $('#access-gen-text').value = '';
+});
+
+/* ── FR-K7：解析（无金库态恢复页） ── */
+$('#access-apply')?.addEventListener('click', async () => {
+  const code = ($('#access-code')?.value || '').trim();
+  const rc = ($('#access-recovery')?.value || '').trim();
+  const hint = $('#access-hint');
+  if (!code){ hint.textContent = '请粘贴接入码'; return; }
+  if (rc.length !== 26){ hint.textContent = '请输入 26 位恢复码'; return; }
+  const sk = recoveryCodeToSecretKey(rc);
+  if (!sk){ hint.textContent = '恢复码格式不正确'; return; }
+  try {
+    const parsed = VaultCore.parseAccessCode(code, sk); // 无 meta，vaultId 从码内读
+    // 回填配置并持久化（FR-Y12 ①）
+    if ($('#sync-repo')) $('#sync-repo').value = parsed.repo;
+    if ($('#sync-branch')) $('#sync-branch').value = parsed.branch;
+    if ($('#sync-token')) $('#sync-token').value = parsed.pat;
+    persistSyncConfig();
+    VaultCore.patStore?.save(parsed.pat, { remember: false });
+    // 恢复码留在内存供后续 importmodal 使用？不——安全起见清空，让用户走正常恢复流程再输一次。
+    $('#access-code').value = '';
+    $('#access-recovery').value = '';
+    hint.textContent = '配置已填入 · 数据仓与 PAT 已就绪，正在读取远端快照…';
+    // 直接进入远端恢复流程：复用 restoremote 的读取 + importmodal
+    const snap = await VaultCore.syncFetch({ repo: parsed.repo, branch: parsed.branch, token: parsed.pat });
+    if (!snap) throw new Error('E_NO_SNAPSHOT');
+    openImportWith(snap, '远端快照 · 接入码配置');
+  } catch (e) {
+    const code2 = (e && e.message) || '未知错误';
+    hint.textContent = code2 === 'E_ACCESS_CODE' ? '接入码无效：恢复码不对、码被篡改或已轮换恢复码'
+      : code2 === 'E_AUTH' ? '接入码里的 PAT 已失效，请在电脑端重新生成接入码'
+      : code2 === 'E_NOT_FOUND' ? '远端没有快照（电脑端尚未推送过）'
+      : '读取失败：' + code2;
+  }
+});
+
 $('#choice-create')?.addEventListener('click', showSetupCreate);
 $('#choice-restore')?.addEventListener('click', showRestoreChoice);
 $('#setup-back')?.addEventListener('click', showSetup);
 $('#restore-back')?.addEventListener('click', showSetup);
+$('#setup-restore-access')?.addEventListener('click', showAccessChoice);
+$('#access-back')?.addEventListener('click', showRestoreChoice);
 
 async function doSetup(){
   const pw = $('#setup-pass').value;
